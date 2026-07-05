@@ -1,2 +1,2 @@
-# SelveMqttServer
-A server for controlling Selve's roller motors
+# SelveMqttBridge
+A bridge for communicatging to Selve's roller motors via MQTT
