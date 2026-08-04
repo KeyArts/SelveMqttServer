@@ -10,6 +10,11 @@ Hintergrund und Gesamtarchitektur: siehe
 Für die HA-seitige Konfiguration (Packages, Lovelace-Dashboard) siehe
 [SelveMqttHomeAssistantIntegration](../SelveMqttHomeAssistantIntegration).
 
+**Produktiv auf einem Raspberry Pi einrichten** (echter Stick, systemd-
+Dienst, Schritt für Schritt): siehe
+[RASPBERRY_PI_SETUP.md](RASPBERRY_PI_SETUP.md). Die folgenden Abschnitte
+hier sind eher die Kurzreferenz/Entwicklersicht.
+
 ## Installation
 
 ```bash
@@ -120,6 +125,8 @@ SelveMqttBridge/
 │   └── config.py               Konfiguration (YAML + Umgebungsvariablen, backend/serial_port/mqtt)
 ├── config/
 │   └── config.yaml             Anpassen: backend, serial_port, mqtt.host
+├── selve-mqtt.service          systemd-Unit (siehe RASPBERRY_PI_SETUP.md)
+├── RASPBERRY_PI_SETUP.md       Schritt-für-Schritt-Anleitung für den Pi
 └── tests/
     ├── conftest.py              Macht ../SelveSimulator importierbar
     └── test_interop.py          Interop-Tests gegen python-selve-new + SelveSimulator
@@ -127,8 +134,10 @@ SelveMqttBridge/
 
 ## Bekannte Lücken
 
-- Kein systemd-Unit-File und kein Dockerfile/docker-compose bisher – im
-  Root-README als Zielbild beschrieben, aber noch nicht angelegt.
+- systemd-Unit ist jetzt vorhanden (`selve-mqtt.service`,
+  [RASPBERRY_PI_SETUP.md](RASPBERRY_PI_SETUP.md)), aber noch nicht auf
+  echter Pi-Hardware durchgespielt. Kein Dockerfile/docker-compose bisher
+  – im Root-README als Zielbild beschrieben, aber noch nicht umgesetzt.
 - Kein CLI-Testtool (`selve_cli.py`) bisher vorhanden.
 - Gruppen haben in `python-selve-new` keinen eigenen Positions-/
   Zustands-Feedback-Mechanismus (nur Auf/Ab/Stopp, kein `moveGroupPos`) –

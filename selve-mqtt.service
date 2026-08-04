@@ -1,0 +1,30 @@
+[Unit]
+Description=Selve MQTT Bridge (Satellit für Home Assistant)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Anpassen: Nutzer, der die Bridge ausführt. Muss in der Gruppe "dialout"
+# sein, um /dev/ttyUSB0 lesen/schreiben zu dürfen (siehe RASPBERRY_PI_SETUP.md).
+User=pi
+Group=pi
+SupplementaryGroups=dialout
+
+# Anpassen: Pfad, unter dem dieses Repo auf dem Pi liegt.
+WorkingDirectory=/home/pi/selve-mqtt/SelveMqttBridge
+ExecStart=/home/pi/selve-mqtt/SelveMqttBridge/venv/bin/python main.py --config config/config.yaml
+
+Restart=on-failure
+RestartSec=5
+# Verhindert eine Neustart-Schleife im Sekundentakt bei dauerhaftem Fehler
+# (z.B. Stick nicht gefunden) - nach 5 Versuchen in 2 Minuten wird aufgegeben.
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=selve-mqtt
+
+[Install]
+WantedBy=multi-user.target
