@@ -258,14 +258,17 @@ class SelveMqttBridge:
         await self.mqtt.publish(f"{base}/availability", "online", retain=True)
 
         info: dict[str, Any] = {}
-        for attr, method in [
-            ("firmware", "firmwareGetVersion"),
-            ("serial",   "getGatewaySerial"),
-        ]:
-            try:
-                info[attr] = str(await getattr(self.gateway, method)())
-            except Exception:
-                pass
+        try:
+            # getGatewaySerial() gibt bereits einen String zurück, aber
+            # firmwareGetVersion() das volle Response-Objekt (.version) -
+            # str(response) selbst ergäbe nur "<...Response object at 0x...>".
+            info["firmware"] = str((await self.gateway.firmwareGetVersion()).version)
+        except Exception:
+            pass
+        try:
+            info["serial"] = str(await self.gateway.getGatewaySerial())
+        except Exception:
+            pass
 
         await self.mqtt.publish(f"{base}/state", json.dumps(info), retain=True)
         logger.info("Gateway online: %s", info)
