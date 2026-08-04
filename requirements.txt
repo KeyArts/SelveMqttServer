@@ -2,3 +2,4 @@ python-selve-new
 aiomqtt
 pyyaml
 pytest
+pyserial  # nur für tests/test_interop.py (importiert selve_sim, das intern pyserial braucht)
