@@ -55,6 +55,15 @@ class SelveMqttBridge:
         logger.info("Starte Selve-MQTT-Bridge …")
         self._running = True
 
+        if self.config.backend == "simulator":
+            logger.warning(
+                "Backend=simulator: erwarte SelveSimulator auf %s "
+                "(siehe ../SelveSimulator/README.md) – KEIN echter Stick!",
+                self.config.serial_port,
+            )
+        else:
+            logger.info("Backend=real: verbinde mit echtem Stick auf %s", self.config.serial_port)
+
         self.gateway = Selve(port=self.config.serial_port)
         self.gateway.register_callback(self._on_device_state_change)
 

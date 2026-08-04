@@ -1,7 +1,15 @@
 # selve-mqtt Bridge – Konfiguration
 # Anpassen: serial_port + mqtt.host
 
+# "real": echter Selve USB-RF-Gateway-Stick über serial_port.
+# "simulator": serial_port zeigt auf einen laufenden SelveSimulator statt
+# auf echte Hardware (siehe ../SelveSimulator/README.md). Rein
+# dokumentarisch/zur Absicherung – die Verbindung läuft in beiden Fällen
+# gleich über serial_port.
+backend: real
+
 # Serieller Port des Selve USB-RF-Gateway-Sticks am Pi
+# (bzw. bei backend: simulator der virtuelle Port des Simulators, z.B. /tmp/selve0)
 serial_port: /dev/ttyUSB0
 
 mqtt:

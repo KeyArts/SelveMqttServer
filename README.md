@@ -21,6 +21,7 @@ pip install -r requirements.txt
 `config/config.yaml` anpassen (mindestens `serial_port` und `mqtt.host`):
 
 ```yaml
+backend: real          # "real" (echter Stick) oder "simulator" (siehe unten)
 serial_port: /dev/ttyUSB0
 
 mqtt:
@@ -37,6 +38,7 @@ für Docker/systemd, wenn kein Klartext-Passwort in der Datei liegen soll):
 
 | Variable | Überschreibt |
 |---|---|
+| `SELVE_BACKEND` | `backend` |
 | `SELVE_SERIAL_PORT` | `serial_port` |
 | `SELVE_MQTT_HOST` | `mqtt.host` |
 | `SELVE_MQTT_PORT` | `mqtt.port` |
@@ -52,6 +54,38 @@ python main.py --config config/config.yaml
 
 Beendet sich sauber bei `Strg+C` (SIGINT) bzw. `SIGTERM`.
 
+## Testen ohne echten Stick (Simulator statt Hardware)
+
+`backend`/`serial_port` verweisen wahlweise auf einen echten Stick oder
+auf einen laufenden [SelveSimulator](../SelveSimulator) – die Bridge
+verbindet sich technisch in beiden Fällen identisch über
+`serial_port`; `backend` dient nur der Klarheit im Log und in der
+Config-Datei, wählt aber keinen anderen Codepfad.
+
+1. Virtuelles Port-Paar + Simulator starten (Details:
+   [SelveSimulator/README.md](../SelveSimulator/README.md)):
+
+   ```bash
+   # Linux/Pi:
+   socat -d -d pty,raw,echo=0,link=/tmp/selve0 pty,raw,echo=0,link=/tmp/selve1 &
+   python -m selve_sim.server --port /tmp/selve1 --loglevel DEBUG
+   ```
+
+2. In `config/config.yaml` dieser Bridge:
+
+   ```yaml
+   backend: simulator
+   serial_port: /tmp/selve0
+   ```
+
+3. Bridge normal starten (`python main.py`). Beim Start erscheint eine
+   Warnung im Log, dass gegen den Simulator statt gegen einen echten
+   Stick verbunden wird.
+
+**Hinweis:** Dieser Ablauf wurde bisher nicht End-to-End ausgeführt (kein
+echter Testlauf von Bridge gegen laufenden Simulator über ein reales
+Port-Paar) – siehe „Bekannte Lücken" unten.
+
 ## Topic-Schema, Discovery-Format
 
 Siehe [../selve-mqtt-README.md](../selve-mqtt-README.md#topic-schema).
@@ -64,9 +98,9 @@ SelveMqttBridge/
 ├── requirements.txt
 ├── selve_mqtt/
 │   ├── bridge.py               Bridge-Kernlogik
-│   └── config.py               Konfiguration (YAML + Umgebungsvariablen)
+│   └── config.py               Konfiguration (YAML + Umgebungsvariablen, backend/serial_port/mqtt)
 └── config/
-    └── config.yaml             Anpassen: serial_port + mqtt.host
+    └── config.yaml             Anpassen: backend, serial_port, mqtt.host
 ```
 
 ## Bekannte Lücken
@@ -78,5 +112,8 @@ SelveMqttBridge/
   (`target_value`/`value`, `discover_sensors`, `firmwareGetVersion`, …)
   wurden nicht gegen eine konkrete Library-Version verifiziert – ggf.
   Anpassung nötig, sobald das gegen den echten Stick getestet wird.
-- Getestet wurde bisher nur gegen [SelveSimulator](../SelveSimulator),
-  nicht gegen echte Hardware.
+- Weder gegen einen echten Stick noch End-to-End gegen einen laufenden
+  [SelveSimulator](../SelveSimulator) über ein reales Port-Paar getestet.
+  Verifiziert wurde bisher nur `config.py` isoliert (YAML laden,
+  Env-Override, Fehlerfall) sowie die Kompatibilität des
+  XML-Protokolls anhand des Simulator-Quellcodes (`selve_sim/dispatcher.py`).
