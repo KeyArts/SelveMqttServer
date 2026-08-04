@@ -1,0 +1,14 @@
+# selve-mqtt Bridge – Konfiguration
+# Anpassen: serial_port + mqtt.host
+
+# Serieller Port des Selve USB-RF-Gateway-Sticks am Pi
+serial_port: /dev/ttyUSB0
+
+mqtt:
+  host: localhost
+  port: 1883
+  username: selve
+  password: "changeme"
+
+# Präfix aller MQTT-Topics (Standard: selve)
+base_topic: selve
