@@ -82,13 +82,32 @@ Config-Datei, wählt aber keinen anderen Codepfad.
    Warnung im Log, dass gegen den Simulator statt gegen einen echten
    Stick verbunden wird.
 
-**Hinweis:** Dieser Ablauf wurde bisher nicht End-to-End ausgeführt (kein
-echter Testlauf von Bridge gegen laufenden Simulator über ein reales
-Port-Paar) – siehe „Bekannte Lücken" unten.
+## Tests
+
+```bash
+pip install -r requirements.txt
+pytest tests/ -v
+```
+
+`tests/test_interop.py` prüft die Bridge-Abhängigkeit `python-selve-new`
+direkt gegen [SelveSimulator](../SelveSimulator) – ohne echten oder
+virtuellen seriellen Port: Beide Seiten tauschen dieselben XML-Bytes aus,
+die auch über eine echte Verbindung liefen (`LoopbackSimulator.send_raw()`
+↔ `Selve.processResponse()`), nur der pyserial-Transport fehlt. Deckt
+Ping, Geräte-/Gruppen-Discovery, Bitmasken, Bewegen (`command.device`)
+und den Event→Callback-Weg ab, den `bridge.py` tatsächlich nutzt. Setzt
+voraus, dass `SelveSimulator` neben diesem Repo ausgecheckt ist (siehe
+`tests/conftest.py`).
 
 ## Topic-Schema, Discovery-Format
 
 Siehe [../selve-mqtt-README.md](../selve-mqtt-README.md#topic-schema).
+
+Wichtig: `python-selve-new`s `device.value`/`targetValue` folgen der
+**SELVE-eigenen** Skala (0=offen, 100=geschlossen), HAs `cover.mqtt`
+erwartet die **umgekehrte** Skala (0=geschlossen, 100=offen). `bridge.py`
+invertiert das bewusst an der Schnittstelle (`_ha_position()`/
+`_ha_to_selve_position()`) – siehe dessen Docstring.
 
 ## Dateien
 
@@ -99,8 +118,11 @@ SelveMqttBridge/
 ├── selve_mqtt/
 │   ├── bridge.py               Bridge-Kernlogik
 │   └── config.py               Konfiguration (YAML + Umgebungsvariablen, backend/serial_port/mqtt)
-└── config/
-    └── config.yaml             Anpassen: backend, serial_port, mqtt.host
+├── config/
+│   └── config.yaml             Anpassen: backend, serial_port, mqtt.host
+└── tests/
+    ├── conftest.py              Macht ../SelveSimulator importierbar
+    └── test_interop.py          Interop-Tests gegen python-selve-new + SelveSimulator
 ```
 
 ## Bekannte Lücken
@@ -108,12 +130,16 @@ SelveMqttBridge/
 - Kein systemd-Unit-File und kein Dockerfile/docker-compose bisher – im
   Root-README als Zielbild beschrieben, aber noch nicht angelegt.
 - Kein CLI-Testtool (`selve_cli.py`) bisher vorhanden.
-- Die verwendeten `python-selve-new`-Attribut-/Methodennamen
-  (`target_value`/`value`, `discover_sensors`, `firmwareGetVersion`, …)
-  wurden nicht gegen eine konkrete Library-Version verifiziert – ggf.
-  Anpassung nötig, sobald das gegen den echten Stick getestet wird.
-- Weder gegen einen echten Stick noch End-to-End gegen einen laufenden
-  [SelveSimulator](../SelveSimulator) über ein reales Port-Paar getestet.
-  Verifiziert wurde bisher nur `config.py` isoliert (YAML laden,
-  Env-Override, Fehlerfall) sowie die Kompatibilität des
-  XML-Protokolls anhand des Simulator-Quellcodes (`selve_sim/dispatcher.py`).
+- Gruppen haben in `python-selve-new` keinen eigenen Positions-/
+  Zustands-Feedback-Mechanismus (nur Auf/Ab/Stopp, kein `moveGroupPos`) –
+  Gruppen-Entities in HA zeigen daher keinen Positionswert an, nur
+  Befehle wirken.
+- `set_position` wird für Gruppen nicht unterstützt (von der Bibliothek
+  nicht angeboten) – die Bridge loggt in dem Fall nur eine Warnung.
+- Sensor-Werte werden vereinfacht auf `tempAnalog` abgebildet; andere
+  Sensor-Kanäle (Wind, Regen, Helligkeit, …) werden nicht separat
+  veröffentlicht.
+- Protokoll-Ebene ist durch `tests/test_interop.py` gegen die echte
+  `python-selve-new`-Bibliothek verifiziert (siehe oben) – ein Test mit
+  echtem Stick oder über ein reales serielles Port-Paar (statt
+  In-Process-Austausch) steht aber weiterhin aus.

@@ -1,17 +1,26 @@
 """
-selve-mqtt bridge – vollständig überarbeitete Version
+selve-mqtt bridge – nutzt python-selve-new (Kannix2005/python-selve-new).
+
 Korrekte MQTT Discovery Payloads nach aktuellem HA-Standard (2024+).
+
+Wichtiger Hinweis zur Positions-Konvention:
+python-selve-new gibt device.value/targetValue in der SELVE-eigenen Skala
+zurück (0 = offen, 100 = geschlossen – siehe SELVE XML Spezifikation Kap.
+4.8/10.1). Home Assistants cover.mqtt erwartet die genau umgekehrte Skala
+(0 = geschlossen, 100 = offen, siehe position_open/position_closed unten
+in _publish_cover_discovery). Jede Positions-Umrechnung in diesem Modul
+invertiert daher bewusst (100 - x) – das ist kein Bug.
 
 Topic-Schema
 ============
 State  (Pi → HA):
   selve/cover/<prefix>_<id>/state        open | closed | opening | closing | stopped
-  selve/cover/<prefix>_<id>/position     0–100  (0 = geschlossen)
+  selve/cover/<prefix>_<id>/position     0–100  (HA-Konvention: 0 = geschlossen)
   selve/cover/<prefix>_<id>/availability online | offline
 
 Command (HA → Pi):
   selve/cover/<prefix>_<id>/set          OPEN | CLOSE | STOP
-  selve/cover/<prefix>_<id>/set_position 0–100
+  selve/cover/<prefix>_<id>/set_position 0–100  (HA-Konvention: 0 = geschlossen)
 
 Discovery (Pi → HA, retained):
   homeassistant/cover/selve_<prefix>_<id>/config   JSON
@@ -32,10 +41,23 @@ from typing import Any
 
 import aiomqtt
 from selve import Selve
+from selve.util.protocol import SelveTypes
 
 from .config import BridgeConfig
 
 logger = logging.getLogger(__name__)
+
+
+def _ha_position(selve_value) -> "int | None":
+    """SELVE-Skala (0=offen, 100=geschlossen) -> HA-Skala (0=geschlossen, 100=offen)."""
+    if selve_value is None:
+        return None
+    return 100 - int(selve_value)
+
+
+def _ha_to_selve_position(ha_position: int) -> int:
+    """HA-Skala -> SELVE-Skala (siehe _ha_position)."""
+    return 100 - int(ha_position)
 
 
 class SelveMqttBridge:
@@ -44,7 +66,8 @@ class SelveMqttBridge:
         self.gateway: Selve | None = None
         self.mqtt: aiomqtt.Client | None = None
         self._running = False
-        # Cache: uid → device-Objekt, für schnellen Lookup im Command-Handler
+        # Cache: uid → device-Objekt (SelveDevice/IveoDevice/SelveGroup), für
+        # schnellen Lookup im Command-Handler.
         self._device_map: dict[str, Any] = {}
 
     # ------------------------------------------------------------------ #
@@ -65,10 +88,15 @@ class SelveMqttBridge:
             logger.info("Backend=real: verbinde mit echtem Stick auf %s", self.config.serial_port)
 
         self.gateway = Selve(port=self.config.serial_port)
+        # Wird synchron aufgerufen (siehe _fire_callbacks in python-selve-new) -
+        # _on_device_state_change darf daher kein "async def" sein.
         self.gateway.register_callback(self._on_device_state_change)
 
         try:
-            await self.gateway.setup()
+            # discover=True: liest beim Verbindungsaufbau alle angelernten
+            # Geräte/Gruppen/Sensoren/IVEO-Kanäle ein (siehe python-selve-new
+            # Selve._discover_unlocked) und aktiviert danach den Event-Modus.
+            await self.gateway.setup(discover=True)
         except Exception as exc:
             logger.error("Gateway-Setup fehlgeschlagen: %s", exc)
             raise
@@ -108,15 +136,20 @@ class SelveMqttBridge:
     # ------------------------------------------------------------------ #
 
     async def _discover_and_publish_all(self):
-        devices = self.gateway.discover_devices()
-        groups  = self.gateway.discover_groups()
-        sensors = (
-            self.gateway.discover_sensors()
-            if hasattr(self.gateway, "discover_sensors") else []
-        )
+        # setup(discover=True) hat devices/groups/iveo/sensoren bereits
+        # eingelesen (siehe python-selve-new Selve.devices, ein Dict pro
+        # SelveTypes). Commeo- und Iveo-Aktore werden beide als "device_"
+        # veröffentlicht - für HA ist der Unterschied irrelevant, beides
+        # sind Cover-Entities.
+        commeo_devices = list(self.gateway.devices[SelveTypes.DEVICE.value].values())
+        iveo_devices = list(self.gateway.devices[SelveTypes.IVEO.value].values())
+        devices = commeo_devices + iveo_devices
+        groups = list(self.gateway.devices[SelveTypes.GROUP.value].values())
+        sensors = list(self.gateway.devices[SelveTypes.SENSOR.value].values())
+
         logger.info(
-            "Gefunden: %d Geräte, %d Gruppen, %d Sensoren",
-            len(devices), len(groups), len(sensors),
+            "Gefunden: %d Geräte (%d Commeo, %d Iveo), %d Gruppen, %d Sensoren",
+            len(devices), len(commeo_devices), len(iveo_devices), len(groups), len(sensors),
         )
         for dev in devices:
             await self._publish_cover_discovery(dev, prefix="device")
@@ -126,7 +159,6 @@ class SelveMqttBridge:
         for grp in groups:
             await self._publish_cover_discovery(grp, prefix="group")
             self._device_map[f"group_{grp.id}"] = grp
-            await self._publish_cover_state(grp, prefix="group")
 
         for sen in sensors:
             await self._publish_sensor_discovery(sen)
@@ -168,7 +200,8 @@ class SelveMqttBridge:
             "state_opening": "opening",
             "state_closing": "closing",
             "state_stopped": "stopped",
-            # Position (0 = geschlossen, 100 = offen — HA-Standard)
+            # Position (0 = geschlossen, 100 = offen — HA-Standard, siehe
+            # Modul-Docstring zur Umrechnung aus der SELVE-eigenen Skala)
             "position_topic": f"{base}/position",
             "set_position_topic": f"{base}/set_position",
             "position_open": 100,
@@ -240,29 +273,35 @@ class SelveMqttBridge:
     async def _publish_cover_state(self, device, prefix: str):
         base = f"{self.config.base_topic}/cover/{prefix}_{device.id}"
 
-        # Positionswert aus Geräteobjekt lesen (Attributname je nach Library-Version)
-        pos = (
-            getattr(device, "target_value", None)
-            or getattr(device, "value", None)
-        )
+        # device.value liegt in SELVE-Skala vor (0=offen, 100=geschlossen,
+        # None=unbekannt - siehe python-selve-new); HA erwartet 0=geschlossen,
+        # 100=offen (siehe Modul-Docstring).
+        ha_pos = _ha_position(getattr(device, "value", None))
+        if ha_pos is None:
+            logger.debug("Position von %s_%s unbekannt, überspringe State-Update", prefix, device.id)
+            return
 
-        if pos is not None:
-            pos_int = int(pos)
-            await self.mqtt.publish(f"{base}/position", str(pos_int), retain=True)
+        await self.mqtt.publish(f"{base}/position", str(ha_pos), retain=True)
 
-            if pos_int == 0:
-                state = "closed"
-            elif pos_int == 100:
-                state = "open"
-            else:
-                state = "stopped"
+        movement_state = getattr(device, "state", None)
+        state_name = getattr(movement_state, "name", "")
+        if state_name == "UP_ON":
+            state = "opening"
+        elif state_name == "DOWN_ON":
+            state = "closing"
+        elif ha_pos <= 0:
+            state = "closed"
+        elif ha_pos >= 100:
+            state = "open"
+        else:
+            state = "stopped"
 
-            await self.mqtt.publish(f"{base}/state", state, retain=True)
-            logger.debug("State update %s_%s: pos=%d state=%s", prefix, device.id, pos_int, state)
+        await self.mqtt.publish(f"{base}/state", state, retain=True)
+        logger.debug("State update %s_%s: pos=%d state=%s", prefix, device.id, ha_pos, state)
 
     async def _publish_sensor_state(self, sensor):
         base = f"{self.config.base_topic}/sensor/{sensor.id}"
-        value = getattr(sensor, "value", None)
+        value = getattr(sensor, "tempAnalog", None)
         if value is not None:
             await self.mqtt.publish(f"{base}/state", str(value))
 
@@ -270,16 +309,25 @@ class SelveMqttBridge:
     #  Callback (Gateway → MQTT)                                           #
     # ------------------------------------------------------------------ #
 
-    async def _on_device_state_change(self, device):
-        logger.debug("Statusänderung Gerät %s: %s", device.id, getattr(device, "target_value", "?"))
-        # Prefix aus Device-Map ermitteln
-        for key, cached in self._device_map.items():
-            if cached.id == device.id:
-                prefix = key.split("_")[0]
-                await self._publish_cover_state(device, prefix=prefix)
-                return
-        # Fallback falls Gerät nicht im Cache
-        await self._publish_cover_state(device, prefix="device")
+    def _on_device_state_change(self, device):
+        """Wird von python-selve-new SYNCHRON aufgerufen (siehe
+        Selve._fire_callbacks) - kein "async def"! Die eigentliche
+        MQTT-Veröffentlichung läuft als Task im selben Event-Loop."""
+        if self.mqtt is None:
+            return  # noch nicht verbunden (z.B. während setup()/discover())
+        asyncio.create_task(self._publish_changed_device(device))
+
+    async def _publish_changed_device(self, device):
+        try:
+            for key, cached in self._device_map.items():
+                if cached is device or getattr(cached, "id", None) == getattr(device, "id", None):
+                    prefix = key.split("_")[0]
+                    if prefix == "device":
+                        await self._publish_cover_state(device, prefix="device")
+                    return
+            logger.debug("Statusänderung für unbekanntes Gerät %s ignoriert", getattr(device, "id", "?"))
+        except Exception:
+            logger.exception("Fehler beim Veröffentlichen der Statusänderung")
 
     # ------------------------------------------------------------------ #
     #  Command-Handling (HA → Gateway)                                     #
@@ -311,16 +359,18 @@ class SelveMqttBridge:
             if command == "set":
                 await self._execute_command(device, payload, device_key)
             elif command == "set_position":
-                if payload.isdigit():
-                    pos = int(payload)
-                    if 0 <= pos <= 100:
-                        # Optimistic state update für schnellere UI-Reaktion
-                        prefix = device_key.split("_")[0]
-                        base   = f"{self.config.base_topic}/cover/{device_key}"
-                        state  = "opening" if pos > 0 else "closing"
+                if device_key.startswith("group_"):
+                    # python-selve-new bietet für Gruppen nur Auf/Ab/Stopp an,
+                    # kein direktes Positions-Kommando.
+                    logger.warning("set_position wird für Gruppen nicht unterstützt: %s", device_key)
+                elif payload.isdigit():
+                    ha_pos = int(payload)
+                    if 0 <= ha_pos <= 100:
+                        base  = f"{self.config.base_topic}/cover/{device_key}"
+                        state = "opening" if ha_pos > 0 else "closing"
                         await self.mqtt.publish(f"{base}/state", state)
-                        await device.set_position(pos)
-                        logger.info("set_position %s → %d%%", device_key, pos)
+                        await self.gateway.moveDevicePos(device, _ha_to_selve_position(ha_pos))
+                        logger.info("set_position %s → %d%% (HA)", device_key, ha_pos)
                     else:
                         logger.warning("Position außerhalb 0–100: %s", payload)
                 else:
@@ -329,17 +379,27 @@ class SelveMqttBridge:
             logger.error("Fehler bei %s auf %s: %s", command, device_key, exc)
 
     async def _execute_command(self, device, payload: str, device_key: str):
-        cmd  = payload.upper()
-        base = f"{self.config.base_topic}/cover/{device_key}"
+        cmd     = payload.upper()
+        base    = f"{self.config.base_topic}/cover/{device_key}"
+        is_group = device_key.startswith("group_")
 
         if cmd == "OPEN":
             await self.mqtt.publish(f"{base}/state", "opening")
-            await device.open()
+            if is_group:
+                await self.gateway.moveGroupUp(device)
+            else:
+                await self.gateway.moveDeviceUp(device)
         elif cmd == "CLOSE":
             await self.mqtt.publish(f"{base}/state", "closing")
-            await device.close()
+            if is_group:
+                await self.gateway.moveGroupDown(device)
+            else:
+                await self.gateway.moveDeviceDown(device)
         elif cmd == "STOP":
-            await device.stop()
+            if is_group:
+                await self.gateway.stopGroup(device)
+            else:
+                await self.gateway.stopDevice(device)
             await self.mqtt.publish(f"{base}/state", "stopped")
         else:
             logger.warning("Unbekannter Befehl: %s", payload)
