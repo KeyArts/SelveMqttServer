@@ -73,8 +73,9 @@ def test_get_version_reports_simulator_serial(gw, sim):
 
 def test_device_getids_bitmask_roundtrip(gw, sim):
     async def run():
+        # Nur Commeo-Geräte - device 10 ist Iveo, siehe test_iveo_getids_...
         r = await _roundtrip(gw, sim, DeviceGetIds())
-        assert set(r[0].ids) == {1, 2, 3, 5, 10}
+        assert set(r[0].ids) == {1, 2, 3, 5}
     asyncio.run(run())
 
 
